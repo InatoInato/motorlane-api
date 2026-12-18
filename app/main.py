@@ -1,3 +1,4 @@
+import logging
 import os
 from asyncio import timeout
 from collections.abc import AsyncIterator
@@ -14,7 +15,20 @@ from app.auth.routes import router as auth_router
 from app.database import Database, engine, is_database_unavailable
 from app.favorites.routes import router as favorites_router
 from app.listings.routes import router as listings_router
-from app.observability import RequestMonitoring, configure_request_logging, metrics
+from app.observability import (
+    RequestMonitoring,
+    UnhandledErrorMiddleware,
+    configure_request_logging,
+    metrics,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_sqlstate(error: BaseException) -> str | None:
+    orig = getattr(error, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None)
+    return str(sqlstate) if sqlstate else None
 
 
 @asynccontextmanager
@@ -31,6 +45,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(UnhandledErrorMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[os.getenv("WEB_ORIGIN", "http://localhost:3000")],
@@ -49,6 +64,11 @@ app.include_router(listings_router)
 async def database_failure(_request: Request, error: SQLAlchemyError) -> JSONResponse:
     if not is_database_unavailable(error):
         raise error
+    logger.error(
+        "Database unavailable (%s, sqlstate=%s)",
+        type(error).__name__,
+        _safe_sqlstate(error),
+    )
     return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
 
 
@@ -62,7 +82,12 @@ async def ready(session: Database, response: Response) -> dict[str, str]:
     try:
         async with timeout(2):
             await session.execute(text("SELECT 1"))
-    except (SQLAlchemyError, TimeoutError):
+    except (SQLAlchemyError, TimeoutError) as error:
+        logger.warning(
+            "Readiness check failed (%s, sqlstate=%s)",
+            type(error).__name__,
+            _safe_sqlstate(error),
+        )
         response.status_code = 503
         return {"status": "unavailable"}
     return {"status": "ok"}

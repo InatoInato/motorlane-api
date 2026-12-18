@@ -62,8 +62,16 @@ async def test_favorites_pagination_and_constraint(client, session):
     cars = [(await client.post("/cars", json=CAR)).json() for _ in range(3)]
     for car in cars:
         await client.put(f"/favorites/{car['id']}")
+    assert (await client.get("/favorites")).json() == [cars[2], cars[1], cars[0]]
+    assert (await client.get("/favorites?limit=1&offset=0")).json() == [cars[2]]
     assert (await client.get("/favorites?limit=1&offset=1")).json() == [cars[1]]
-    for query in ["limit=0", "limit=101", "offset=-1"]:
+    for query in [
+        "limit=0",
+        "limit=101",
+        "offset=-1",
+        "offset=2147483648",
+        "offset=99999999999999999999",
+    ]:
         assert (await client.get(f"/favorites?{query}")).status_code == 422
     row = await session.scalar(select(Favorite))
     user_id, car_id = row.user_id, row.car_id
@@ -80,10 +88,10 @@ async def test_concurrent_saves_keep_one_favorite():
     from uuid import uuid4
 
     from conftest import TEST_DATABASE_URL
-    from sqlalchemy.dialects.postgresql import insert
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     from app.auth.models import User
+    from app.favorites.service import save_favorite
     from app.listings.models import Car
 
     engine = create_async_engine(TEST_DATABASE_URL)
@@ -99,12 +107,7 @@ async def test_concurrent_saves_keep_one_favorite():
 
         async def save():
             async with factory() as transaction:
-                await transaction.execute(
-                    insert(Favorite)
-                    .values(user_id=user.id, car_id=car.id)
-                    .on_conflict_do_nothing()
-                )
-                await transaction.commit()
+                await save_favorite(transaction, user.id, car.id)
 
         await asyncio.gather(save(), save())
         async with factory() as check:

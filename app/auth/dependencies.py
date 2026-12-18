@@ -27,7 +27,9 @@ async def current_user(
         )
     user = await session.get(User, login.user_id)
     if user is None:
-        raise HTTPException(401, "Please sign in")
+        raise HTTPException(
+            401, "Please sign in", headers={"WWW-Authenticate": "Bearer"}
+        )
     return user
 
 

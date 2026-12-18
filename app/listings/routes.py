@@ -36,7 +36,7 @@ async def create_car(
 async def list_cars(
     session: Database,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=2_147_483_647)] = 0,
 ) -> list[CarOutput]:
     return await service.list_cars(session, limit, offset)
 

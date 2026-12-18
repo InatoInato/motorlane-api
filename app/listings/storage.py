@@ -57,7 +57,7 @@ def s3_client(endpoint: str | None):
 
 
 def put_photo(key: str, data: bytes, content_type: str) -> None:
-    s3_client(os.getenv("S3_ENDPOINT_URL")).put_object(
+    s3_client(os.getenv("S3_ENDPOINT_URL") or None).put_object(
         Bucket=bucket(),
         Key=key,
         Body=data,
@@ -67,7 +67,9 @@ def put_photo(key: str, data: bytes, content_type: str) -> None:
 
 def photo_url(key: str) -> str:
     # Sign for the browser's hostname; changing it after signing invalidates SigV4.
-    endpoint = os.getenv("S3_PUBLIC_ENDPOINT_URL") or os.getenv("S3_ENDPOINT_URL")
+    endpoint = (
+        os.getenv("S3_PUBLIC_ENDPOINT_URL") or os.getenv("S3_ENDPOINT_URL") or None
+    )
     return s3_client(endpoint).generate_presigned_url(
         "get_object",
         Params={"Bucket": bucket(), "Key": key},
@@ -77,7 +79,9 @@ def photo_url(key: str) -> str:
 
 def delete_photo(key: str) -> None:
     try:
-        s3_client(os.getenv("S3_ENDPOINT_URL")).delete_object(Bucket=bucket(), Key=key)
+        s3_client(os.getenv("S3_ENDPOINT_URL") or None).delete_object(
+            Bucket=bucket(), Key=key
+        )
     except (BotoCoreError, ClientError, KeyError):
         logger.exception("Could not clean up cover object %s", key)
 
