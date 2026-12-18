@@ -283,3 +283,30 @@ async def test_cover_unknown_commit_retains_possibly_referenced_upload(photo_buc
                 del app.dependency_overrides[get_session]
     finally:
         await engine.dispose()
+
+
+async def test_cover_rejects_excessive_decoded_pixels(client, photo_bucket):
+    storage, name = photo_bucket
+    path = (await client.post("/cars", json=CAR)).headers["location"]
+    out = BytesIO()
+    Image.new("1", (5001, 5001)).save(out, format="PNG")
+    assert len(out.getvalue()) < photo_storage.MAX_PHOTO_BYTES
+
+    response = await upload(client, path, out.getvalue())
+    assert response.status_code == 415
+    assert keys(storage, name) == set()
+
+
+def test_empty_s3_endpoint_env_normalizes_to_none(monkeypatch):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("S3_PHOTO_BUCKET", "test-bucket")
+    monkeypatch.setenv("S3_ENDPOINT_URL", "")
+    monkeypatch.setenv("S3_PUBLIC_ENDPOINT_URL", "")
+    photo_storage.s3_client.cache_clear()
+    try:
+        url = photo_storage.photo_url("covers/1/test")
+        assert url.startswith("https://")
+    finally:
+        photo_storage.s3_client.cache_clear()

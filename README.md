@@ -198,7 +198,7 @@ Copy `.env.example` to `.env` for host-based development.
 | `DB_STATEMENT_TIMEOUT_MS` | `5000` | Per-query deadline |
 | `WEB_ORIGIN` | `http://localhost:3000` | Allowed CORS origin |
 | `METRICS_TOKEN` | empty | Enables `/metrics` when set |
-| `S3_PHOTO_BUCKET` | `motorlane-photos` | Bucket name |
+| `S3_PHOTO_BUCKET` | n/a (`motorlane-photos` in Compose) | Bucket name |
 | `S3_ENDPOINT_URL` | n/a | Endpoint the API uses for S3 |
 | `S3_PUBLIC_ENDPOINT_URL` | n/a | Endpoint the browser can reach. Used for signing. |
 | `S3_DOCKER_ENDPOINT_URL` | `http://moto:5000` | Overrides the internal endpoint in Compose |
@@ -222,12 +222,12 @@ Moto keeps photos **in memory**. `docker compose restart api` keeps them. Stoppi
 | --- | --- |
 | `GET /health` | Liveness: the process responds. |
 | `GET /ready` | Readiness: `SELECT 1` with a 2-second timeout. `503` on failure. |
-| Logs | One JSON line per request on stdout: route template, status, duration, request ID. |
-| Request ID | Returned in the `X-Request-ID` header for correlation. |
+| Logs | One JSON line per request (`app.requests`) and application error (`app.*`) on stdout, correlated by `request_id`. |
+| Request ID | Returned in `X-Request-ID` (including unhandled `500` responses) for correlation. |
 | `GET /metrics` | Prometheus format. Requires `METRICS_TOKEN` as a bearer token. |
 
-- Logs never include raw paths, query strings, headers or bodies. Successful probes and scrapes are skipped to reduce noise.
-- The `motorlane_http_request_duration_seconds` histogram gives request rate, status codes and latency per route.
+- Logs never include raw paths, query strings, headers, bodies, or tracebacks. Successful probes and scrapes are skipped to reduce noise.
+- Prometheus exports `motorlane_http_requests_total`, `motorlane_http_errors_total`, and `motorlane_http_request_duration_seconds` by `method`, `route`, and `status`.
 - Scrape each replica separately over HTTPS or a trusted network, and run one Uvicorn worker per scrape target. Alert on scrape failures and on `/ready`, so database outages get noticed.
 - Use `--no-access-log` with custom Uvicorn launches to avoid duplicate raw logs.
 

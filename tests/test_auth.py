@@ -1,8 +1,94 @@
+import asyncio
+import hashlib
+import time
+from uuid import uuid4
+
+import pytest
+from conftest import TEST_DATABASE_URL
+from httpx import AsyncClient
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.auth.models import LoginSession, User
+from app.auth.service import revoke_session
+
+
 async def test_session_lifecycle(client):
     assert (await client.get("/auth/me")).status_code == 200
     assert (await client.post("/auth/logout")).status_code == 204
     assert (await client.get("/auth/me")).status_code == 401
     assert (await client.post("/cars", json={})).status_code == 401
+
+
+async def test_expired_session_rejected(client, session):
+    await session.execute(update(LoginSession).values(expires=int(time.time()) - 1))
+    await session.commit()
+
+    response = await client.get("/auth/me")
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+async def test_username_case_insensitive(client):
+    await client.post(
+        "/auth/register",
+        json={"username": "MixedUser", "password": "test-password-123"},
+    )
+    login = await client.post(
+        "/auth/login",
+        json={"username": "mixeduser", "password": "test-password-123"},
+    )
+    assert login.status_code == 200
+    duplicate = await client.post(
+        "/auth/register",
+        json={"username": "MIXEDUSER", "password": "test-password-123"},
+    )
+    assert duplicate.status_code == 409
+
+
+async def test_concurrent_logout_is_idempotent():
+    engine = create_async_engine(TEST_DATABASE_URL)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    token = f"concurrent-{uuid4().hex}"
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    username = f"logout_{uuid4().hex}"
+
+    async with factory() as setup:
+        user = User(username=username, password_hash="unused")
+        setup.add(user)
+        await setup.flush()
+        setup.add(
+            LoginSession(
+                token_hash=token_hash,
+                user_id=user.id,
+                expires=int(time.time()) + 3600,
+            )
+        )
+        await setup.commit()
+
+    try:
+
+        async def logout_once() -> None:
+            async with factory() as tx:
+                await revoke_session(tx, token)
+
+        await asyncio.gather(logout_once(), logout_once())
+
+        async with factory() as check:
+            assert (
+                await check.scalar(
+                    select(LoginSession).where(LoginSession.token_hash == token_hash)
+                )
+                is None
+            )
+    finally:
+        async with factory() as cleanup:
+            await cleanup.execute(
+                delete(LoginSession).where(LoginSession.token_hash == token_hash)
+            )
+            await cleanup.execute(delete(User).where(User.id == user.id))
+            await cleanup.commit()
+        await engine.dispose()
 
 
 async def test_credentials(client):
@@ -31,10 +117,6 @@ async def test_password_minimum_length(client):
     credentials["password"] = "12345678"
     assert (await client.post("/auth/register", json=credentials)).status_code == 201
     assert (await client.post("/auth/login", json=credentials)).status_code == 200
-
-
-import pytest
-from httpx import AsyncClient
 
 
 @pytest.mark.parametrize("endpoint", ["login", "register"])

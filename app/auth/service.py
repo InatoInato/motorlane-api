@@ -4,7 +4,7 @@ import secrets
 import time
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -51,6 +51,8 @@ async def create_session(username: str, password: str, session: AsyncSession) ->
 
 
 async def revoke_session(session: AsyncSession, token: str) -> None:
-    login = await session.get(LoginSession, hashlib.sha256(token.encode()).hexdigest())
-    await session.delete(login)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    await session.execute(
+        delete(LoginSession).where(LoginSession.token_hash == token_hash)
+    )
     await session.commit()

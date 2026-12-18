@@ -72,6 +72,8 @@ async def test_invalid_id(client: AsyncClient, car_id: str) -> None:
     [
         {"make": "   "},
         {"model": ""},
+        {"make": "Toyota\x00"},
+        {"model": "Camry\x00"},
         {"make": "x" * 81},
         {"year": 1885},
         {"year": 2101},
@@ -109,7 +111,16 @@ async def test_trim_names_and_paginate(client: AsyncClient) -> None:
     assert (await client.get("/cars?offset=2")).json() == []
 
 
-@pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1"])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "limit=0",
+        "limit=101",
+        "offset=-1",
+        "offset=2147483648",
+        "offset=99999999999999999999",
+    ],
+)
 async def test_invalid_pagination(client: AsyncClient, query: str) -> None:
     assert (await client.get(f"/cars?{query}")).status_code == 422
 
